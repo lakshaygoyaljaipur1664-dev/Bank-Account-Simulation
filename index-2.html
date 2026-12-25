@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bank Account Simulation</title>
+<style>
+:root{--bg:#e8eef0;--card:#fff;--ink:#14323c;--line:#b8cbd1;--main:#0d5c63;--bad:#a32035}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f2027;--card:#172f38;--ink:#e6f0f2;--line:#355660;--main:#2b8a91;--bad:#ff8a9b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:20px}
+h1,h2{font-family:Georgia,serif;margin:.4em 0}
+section{background:var(--card);border-top:6px solid var(--main);padding:16px;margin-bottom:16px}
+input,select,button{width:100%;font:inherit;padding:10px;margin:5px 0;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--ink)}
+button{background:var(--main);border-color:var(--main);color:#fff;cursor:pointer}
+#balance{font:2.4rem Georgia,serif}
+#msg{min-height:1.5em;font-weight:600}
+.wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:.85rem}
+td,th{padding:6px;border-bottom:1px solid var(--line);text-align:right}
+td:first-child,th:first-child{text-align:left}
+</style>
+</head>
+<body>
+<main>
+<h1>Bank Account Simulation</h1>
+<p id="msg" role="status"></p>
+
+<div id="home">
+<section>
+<h2>Open account</h2>
+<select id="type" aria-label="Account type"><option value="Savings">Savings (minimum 500)</option><option value="Current">Current (overdraft 10000)</option></select>
+<input id="name" placeholder="Your name">
+<input id="newPin" type="password" inputmode="numeric" maxlength="4" placeholder="4-digit PIN">
+<input id="first" type="number" step="0.01" placeholder="Opening deposit">
+<button onclick="run(openAccount)">Open account</button>
+</section>
+<section>
+<h2>Log in</h2>
+<input id="num" type="number" placeholder="Account number">
+<input id="pin" type="password" inputmode="numeric" maxlength="4" placeholder="PIN">
+<button onclick="run(login)">Log in</button>
+</section>
+</div>
+
+<div id="dash" hidden>
+<section>
+<h2 id="who"></h2>
+<div id="balance"></div>
+<input id="amt" type="number" step="0.01" placeholder="Amount">
+<button onclick="run(()=>money(1))">Deposit</button>
+<button onclick="run(()=>money(-1))">Withdraw</button>
+<input id="to" type="number" placeholder="Recipient account number">
+<button onclick="run(transfer)">Transfer</button>
+<button id="intBtn" onclick="run(interest)">Add one month’s interest (4% a year)</button>
+<button onclick="run(logout)">Log out</button>
+</section>
+<section>
+<h2>Statement</h2>
+<div class="wrap"><table><thead><tr><th>Details</th><th>Amount</th><th>Balance</th></tr></thead><tbody id="rows"></tbody></table></div>
+</section>
+</div>
+</main>
+<script>
+const KEY='bankSim';
+let accounts={}, me=null;
+try{accounts=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+const $=id=>document.getElementById(id);
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(accounts))}catch(e){}};
+const fmt=c=>(c/100).toFixed(2);
+const fail=m=>{throw new Error(m)};
+const floor=a=>a.type==='Savings'?50000:-1000000; // in paise/cents
+
+function cents(id){
+  const v=$(id).value.trim();
+  if(!/^\d{1,12}(\.\d{1,2})?$/.test(v)||Number(v)<=0) fail('Enter an amount above 0 with up to 2 decimals.');
+  return Math.round(Number(v)*100);
+}
+function post(a,c,note){
+  if(c<0&&a.balance+c<floor(a)) fail('Insufficient funds. Available: '+fmt(a.balance-floor(a)));
+  a.balance+=c;
+  a.history.push({note,c,bal:a.balance,date:new Date().toLocaleString()});
+}
+function openAccount(){
+  const name=$('name').value.trim(), pin=$('newPin').value, type=$('type').value;
+  if(!name) fail('Enter your name.');
+  if(!/^\d{4}$/.test(pin)) fail('PIN must be 4 digits.');
+  const c=cents('first');
+  if(type==='Savings'&&c<50000) fail('Savings needs at least 500.');
+  const no=Math.max(1000,...Object.keys(accounts).map(Number))+1;
+  const a={no,name,pin,type,balance:0,history:[]};
+  post(a,c,'Opening deposit');
+  accounts[no]=a; save();
+  ['name','newPin','first'].forEach(i=>$(i).value='');
+  return 'Account opened. Your account number is '+no+'.';
+}
+function login(){
+  const a=accounts[$('num').value];
+  if(!a||a.pin!==$('pin').value) fail('Wrong account number or PIN.');
+  me=a; $('pin').value=''; return '';
+}
+function logout(){me=null;return 'Logged out.'}
+function money(sign){
+  post(me,sign*cents('amt'),sign>0?'Deposit':'Withdrawal'); save();
+  return sign>0?'Deposited.':'Withdrawn.';
+}
+function transfer(){
+  const to=accounts[$('to').value];
+  if(!to||to===me) fail('Enter another existing account number.');
+  const c=cents('amt');
+  post(me,-c,'Transfer to '+to.no);
+  post(to,c,'Transfer from '+me.no); save();
+  return 'Transferred.';
+}
+function interest(){
+  const c=Math.round(me.balance*0.04/12);
+  if(c<=0) fail('No interest to add.');
+  post(me,c,'Interest'); save();
+  return 'Interest added: '+fmt(c);
+}
+function render(){
+  $('home').hidden=!!me; $('dash').hidden=!me;
+  if(!me) return;
+  $('who').textContent=me.name+', '+me.type+' account '+me.no;
+  $('balance').textContent=fmt(me.balance);
+  $('intBtn').hidden=me.type!=='Savings';
+  $('rows').replaceChildren(...[...me.history].reverse().map(h=>{
+    const tr=document.createElement('tr');
+    [h.note+' ('+h.date+')',fmt(h.c),fmt(h.bal)].forEach(t=>tr.insertCell().textContent=t);
+    return tr;
+  }));
+}
+function run(action){
+  let text, ok=true;
+  try{text=action(); ['amt','to'].forEach(i=>$(i).value='')}catch(e){text=e.message; ok=false}
+  $('msg').textContent=text; $('msg').style.color=ok?'':'var(--bad)';
+  render(); scrollTo(0,0);
+}
+</script>
+</body>
+</html>
